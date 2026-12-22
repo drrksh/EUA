@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EU carbon price forecasting, explained</title>
+<meta name="claude:search" content="An interactive walkthrough of a 2026 Journal of Forecasting paper that predicts EU carbon allowance (EUA) prices with LSTM, decision tree, random forest, LightGBM and XGBoost. Readers step through cap-and-trade, the data pipeline, GARCH volatility, sliding windows, time-series cross-validation, boosting, metrics, structural breaks and a naive baseline check, with a guided talk. Black and white with a bright yellow field, like a lecture you can scrub through.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e0e0e);--ink:light-dark(#111111,#f1f1f1);--mute:light-dark(#5a5a5a,#a9a9a9);--line:light-dark(#e3e3e3,#2b2b2b);--card:light-dark(#f4f4f2,#1a1a1a);--y:#ffe102;--a:light-dark(#2457e6,#6f9bff);--b:light-dark(#d93a3f,#ff7c80);--ok:light-dark(#11804a,#4fd08f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+body.talking{padding-bottom:260px}
+h1,h2,h3{font-family:"Space Grotesk",system-ui,sans-serif;line-height:1.05;margin:0 0 .45em}
+h2{font-size:clamp(28px,4vw,44px)}h3{font-size:20px;line-height:1.2}
+p{margin:0 0 .9em;max-width:70ch}
+code,.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:.9em;overflow-wrap:anywhere}
+.band{padding-block:clamp(36px,5vw,80px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.scroll{overflow-x:auto}
+button{font:600 15px/1 Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:1.5px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+button.on,button.pri{background:var(--ink);color:var(--bg)}
+button:focus-visible,input:focus-visible{outline:3px solid var(--a);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,48px);align-items:start}
+.hood{border-left:4px solid var(--y);background:var(--card);border-radius:0 12px 12px 0;padding:14px 16px;margin:14px 0;font-size:15px}
+.hood b:first-child{font-family:"Space Grotesk",sans-serif;display:block;margin-bottom:4px;font-size:16px}
+.easy{border:2px dashed var(--ink);border-radius:12px;padding:14px 16px;margin:14px 0;font-size:15px}
+.easy b:first-child{font-family:"Space Grotesk",sans-serif;display:block;margin-bottom:4px;font-size:16px}
+.say{font:500 19px/1.5 "Space Grotesk",sans-serif;max-width:62ch;margin-bottom:1em}
+.eq{font:500 17px/1.7 "JetBrains Mono",monospace;color:var(--ink);background:none;margin:10px 0 14px;padding:0;overflow-x:auto;white-space:nowrap}
+.eq small{display:block;font:400 14px/1.5 Inter,sans-serif;color:var(--ink);white-space:normal}
+.note{font-size:14px;color:var(--mute)}
+canvas{display:block;width:100%;border-radius:14px;background:var(--card)}
+input[type=range]{width:100%;accent-color:var(--ink);min-height:44px}
+label.sl{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr) 4.5em;gap:10px;align-items:center;font-size:15px}
+label.sl output{font:700 15px/1 "JetBrains Mono",monospace;text-align:right}
+.stat{display:flex;gap:22px;flex-wrap:wrap;margin:12px 0}
+.stat div{font-size:14px;color:var(--mute)}.stat b{display:block;font:700 28px/1.1 "Space Grotesk",sans-serif;color:var(--ink)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--mute);font-size:13px}
+td.n,th.n{text-align:right;font-family:"JetBrains Mono",monospace}
+tr.best td{background:var(--y);color:#111;font-weight:600}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}label.sl{grid-template-columns:minmax(0,1fr) 4.5em}label.sl span{grid-column:1/-1}}
+@media(max-width:600px){table{font-size:13px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+#hero{background:var(--y);color:#111}
+#hero .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(20px,4vw,56px);align-items:start}
+#hero h1{font-size:clamp(38px,5.6vw,60px)}
+#hero p{color:#262626}
+#hero button{border-color:#111;background:#ffe102;color:#111}#hero button.pri{background:#111;color:#ffe102}
+.q{font:700 22px/1.25 "Space Grotesk",sans-serif;background:#111;color:#ffe102;padding:14px 18px;border-radius:12px;margin:18px 0}
+.pipe{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.node{background:#fff;border:2px solid #111;border-radius:12px;padding:10px 12px;min-height:92px;transition:transform .3s,background .3s,box-shadow .3s;color:#111}
+.node b{display:block;font:700 15px/1.2 "Space Grotesk",sans-serif}
+.node small{font-size:13px;color:#555;display:block;margin-top:4px;line-height:1.3}
+.node.act{background:#111;color:#ffe102;transform:translateY(-4px);box-shadow:0 6px 0 #11111144}
+.node.act small{color:#e8e8e8}.node.done{background:#fffbd6}
+.cap{background:#fff;border:2px solid #111;border-radius:12px;padding:14px 16px;margin-top:12px;min-height:118px;color:#111;font-size:15px}
+.cap b{font-family:"Space Grotesk",sans-serif}
+.tray{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.chip{font:600 13px/1 "JetBrains Mono",monospace;padding:8px 10px;border-radius:8px;border:1.5px dashed #11111166;color:#11111166;transition:all .3s}
+.chip.on{border:1.5px solid #111;color:#111;background:#fff}
+@media(max-width:860px){#hero .wrap{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){.pipe{grid-template-columns:repeat(2,minmax(0,1fr))}}
+nav.toc{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav.toc .scroll{display:flex;gap:2px;padding:8px max(5vw,16px);white-space:nowrap}
+nav.toc a{color:var(--ink);text-decoration:none;font-weight:600;font-size:14px;padding:10px 12px;border-radius:8px;flex:none}
+nav.toc a:hover{background:var(--card)}
+@media(max-width:900px){nav.toc{position:static}}
+
+.dark{background:#111;color:#eee}
+.dark p{color:#d2d2d2}.dark .say{color:#fff}.dark h2,.dark h3{color:#fff}
+.dark button{background:#111;color:#eee;border-color:#eee}.dark button.on,.dark button.pri{background:#ffe102;color:#111;border-color:#ffe102}
+.dark canvas{background:#1c1c1c}
+.dark .hood{background:#1c1c1c;color:#ddd}.dark .hood b:first-child{color:#fff}
+.dark .easy{border-color:#eee;color:#ddd}.dark .easy b:first-child{color:#fff}
+.dark .eq,.dark .eq small{color:#fff}
+.dark .note{color:#aaa}
+.dark .stat div{color:#aaa}.dark .stat b{color:#fff}
+.dark input[type=range]{accent-color:#ffe102}
+.dark th{color:#aaa}.dark td,.dark th{border-color:#333}
+.soft{background:var(--card)}
+.soft .hood{background:var(--bg)}
+
+.fac{display:grid;gap:6px;margin-top:10px}
+.fr{display:grid;grid-template-columns:5.5em minmax(0,1fr) 6em;gap:8px;align-items:center;font-size:14px}
+.fr i{display:block;height:22px;border-radius:5px;background:var(--line);position:relative}
+.fr i span{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:var(--ink)}
+.fr.cut i span{background:var(--ok)}
+.fr em{font-style:normal;font:600 13px/1 "JetBrains Mono",monospace;text-align:right}
+.tl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:14px 0}
+.tl div{border-radius:10px;padding:10px;background:var(--bg);border:1.5px solid var(--line);font-size:14px}
+.tl div.in{border-color:var(--ink);background:var(--y);color:#111}
+.tl b{display:block;font-family:"Space Grotesk",sans-serif}
+
+.heat{display:grid;grid-template-columns:5em repeat(5,minmax(0,1fr));gap:3px;font:600 13px/1 "JetBrains Mono",monospace}
+.heat div{aspect-ratio:1.6;display:grid;place-items:center;border-radius:5px}
+.heat .h{background:none;color:var(--mute);font-family:Inter,sans-serif;font-weight:600}
+.gr{display:grid;gap:8px;margin-top:10px}
+.g{display:grid;grid-template-columns:6em minmax(0,1fr) 4em;gap:10px;align-items:center;font-size:14px}
+.g .tr{position:relative;height:26px;background:var(--line);border-radius:6px}
+.g .tr i{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:var(--ink)}
+.g .tr i.sig{background:var(--ok)}
+.g .tr .th{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--b)}
+.g em{font-style:normal;font:600 13px/1 "JetBrains Mono",monospace;text-align:right}
+
+.days{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px;margin:10px 0}
+.days div{border-radius:8px;padding:6px 2px;text-align:center;font:600 13px/1.3 "JetBrains Mono",monospace;background:var(--card);border:1.5px solid var(--line)}
+.days div small{display:block;font:400 11px/1.2 Inter;color:var(--mute)}
+.days div.gap{border-style:dashed}
+.days div.fill{background:var(--y);color:#111;border-color:#111}
+.days div.leak{background:var(--b);color:#fff;border-color:var(--b)}
+.days div.leak small,.days div.fill small{color:inherit}
+
+.folds{display:grid;gap:6px;margin:12px 0}
+.fold{display:grid;grid-template-columns:4.5em repeat(12,minmax(0,1fr));gap:3px;align-items:center;font-size:13px}
+.fold i{height:24px;border-radius:4px;background:var(--line)}
+.fold i.t{background:var(--ink)}.fold i.v{background:var(--y);outline:1.5px solid #111}.fold i.x{background:var(--b)}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;color:var(--mute)}
+.legend span::before{content:"";display:inline-block;width:14px;height:14px;border-radius:3px;margin-right:6px;vertical-align:-2px;background:var(--k)}
+
+.shape{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+.shape>div{background:var(--card);border-radius:12px;padding:14px}
+.shape b{font-family:"Space Grotesk",sans-serif;display:block}
+.shape .mono{font-size:15px;display:block;margin:6px 0}
+@media(max-width:700px){.shape{grid-template-columns:minmax(0,1fr)}}
+
+.mods{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:12px 0}
+.mods button{min-height:56px;padding:6px 8px;line-height:1.2}
+.mdet{background:var(--card);border-radius:14px;padding:18px}
+@media(max-width:820px){.mods{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.gates{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
+.gates div{border:2px solid var(--line);border-radius:10px;padding:10px;font-size:14px}
+.gates b{font-family:"Space Grotesk",sans-serif;display:block}
+@media(max-width:700px){.gates{grid-template-columns:minmax(0,1fr)}}
+
+.bars{display:grid;gap:8px;margin-top:12px}
+.bar{display:grid;grid-template-columns:8em minmax(0,1fr);gap:10px;align-items:center;font-size:14px}
+.bar i{display:block;height:30px;border-radius:6px;position:relative;background:var(--ink);transition:width .4s}
+.bar.best i{background:var(--y);outline:2px solid #111}
+.bar i span{position:absolute;left:calc(100% + 8px);top:0;font:700 14px/30px "JetBrains Mono",monospace;color:var(--ink);white-space:nowrap}
+.dark .bar i{background:#eee}.dark .bar i span{color:#fff}.dark .bar.best i{background:#ffe102}
+
+.obs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.obs>div{border:2px solid var(--line);border-radius:14px;padding:16px}
+.obs b{font-family:"Space Grotesk",sans-serif;font-size:17px;display:block;margin-bottom:4px}
+.obs p{font-size:15px;margin:0 0 6px}
+.obs .lvl{display:inline-block;font:700 12px/1 Inter;padding:5px 8px;border-radius:6px;margin-bottom:8px;background:var(--ink);color:var(--bg)}
+.obs .lvl.y{background:var(--y);color:#111}
+@media(max-width:820px){.obs{grid-template-columns:minmax(0,1fr)}}
+
+#next{background:var(--y);color:#111}
+#next .say,#next p{color:#111}
+.qs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px}
+.qs div{background:#fff;border:2px solid #111;border-radius:14px;padding:16px;color:#111}
+.qs b{font:700 20px/1.2 "Space Grotesk",sans-serif;display:block;margin-bottom:8px}
+.qs p{font-size:15px}
+@media(max-width:900px){.qs{grid-template-columns:minmax(0,1fr)}}
+
+#talk{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);width:min(960px,calc(100% - 24px));z-index:20;background:#111;color:#f1f1f1;border-radius:16px;box-shadow:0 10px 40px #0006;padding:14px 16px 12px;display:none}
+#talk.on{display:block}
+#talk .top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px}
+#talk h3{color:#ffe102;font-size:18px;margin:0}
+#talk .n{font:600 13px/1 Inter;color:#aaa;white-space:nowrap}
+#talk .txt{font:400 16px/1.55 Inter;max-height:30vh;overflow:auto;margin:0 0 10px;color:#eee}
+#talk .prog{height:4px;background:#333;border-radius:2px;margin-bottom:10px}
+#talk .prog i{display:block;height:100%;background:#ffe102;border-radius:2px;transition:width .3s}
+#talk button{background:#111;color:#f1f1f1;border-color:#555}
+#talk button.pri{background:#ffe102;color:#111;border-color:#ffe102}
+</style>
+</head>
+<body>
+
+<header id="hero" class="band">
+<div class="wrap">
+ <div>
+  <h1>Forecasting the EU carbon price, explained</h1>
+  <p style="font-size:18px">A walkthrough of <b>Predicting EU Emissions Allowance Prices Using Macroeconomic Indicators and Hybrid AI Models</b> by Ganguly, Sengupta and Aggarwal, <i>Journal of Forecasting</i> 45 (2026): 3170–3190.</p>
+  <div class="q">Can oil, gas, the euro and German stocks help predict tomorrow's price of a permit to emit one tonne of CO₂?</div>
+  <p>Take the guided talk to hear each section explained while its demo runs, or explore on your own. Boxes with a dashed border give an everyday example for the harder ideas.</p>
+  <div class="row"><button id="talkGo" class="pri">Start the guided talk</button><button id="pPlay">Play pipeline</button><button id="pPrev">Back</button><button id="pNext">Next step</button></div>
+ </div>
+ <div>
+  <div class="pipe" id="pipe"></div>
+  <div class="cap" id="pcap"></div>
+  <div class="tray" id="tray"></div>
+ </div>
+</div>
+</header>
+
+<nav class="toc"><div class="scroll">
+ <a href="#market">Carbon markets</a><a href="#data">The data</a><a href="#explore">Exploring it</a><a href="#prep">Cleaning and features</a><a href="#window">Sliding windows</a><a href="#models">Five models</a><a href="#cv">Tuning</a><a href="#metrics">Results</a><a href="#breaks">Structural breaks</a><a href="#baseline">The missing baseline</a><a href="#critique">Reading it critically</a><a href="#next">For the meeting</a>
+</div></nav>
+
+<section id="market" class="band">
+<div class="wrap two">
+ <div>
+  <h2>What is being forecast: a permit to emit</h2>
+  <p class="say">The EU caps how much CO₂ its power plants and factories may emit in total, and splits that cap into tradable permits. One permit, an EU Emission Allowance (EUA), covers one tonne of CO₂.</p>
+  <p>This is <b>cap-and-trade</b>, run as the EU Emissions Trading System (EU ETS) since 2005. A firm that emits must hand in one EUA per tonne. If cutting emissions is cheap for it, it cuts and sells spare permits. If cutting is expensive, it buys permits. The market price settles where the <b>last tonne that must be cut</b> costs exactly as much as a permit.</p>
+  <div class="easy"><b>An everyday version</b>Ten hostel rooms share a rule: only so many hours of air-conditioning a night, as tokens. Rooms that don't mind the heat sell tokens to rooms that do. Shrink the total and the token price climbs, because more rooms have to give up something they value.</div>
+  <p>The ETS runs in <b>phases</b>, each with its own rules. The paper's data (March 2020 to March 2025) straddles the end of Phase III and the start of Phase IV, which tightened the cap faster and strengthened the Market Stability Reserve that removes surplus permits.</p>
+  <div class="tl" id="phases"></div>
+ </div>
+ <div>
+  <h3>Try it: ten factories, one cap</h3>
+  <p style="font-size:15px">Each factory emits 10 tonnes and has its own cost to cut a tonne. Lower the cap and watch who cuts (green) and what a permit becomes worth.</p>
+  <label class="sl"><span>Total cap (tonnes)</span><input type="range" id="capS" min="0" max="100" step="10" value="70"><output id="capO">70</output></label>
+  <div class="stat"><div><b id="mPrice">€31</b>permit price</div><div><b id="mCut">30 t</b>must be cut</div></div>
+  <div class="fac" id="fac"></div>
+  <p class="note" style="margin-top:10px">Made-up costs per tonne, chosen to show the mechanism. Real EUAs traded between roughly €15 and €100 a tonne from 2020 to 2025.</p>
+ </div>
+</div>
+</section>
+
+<section id="data" class="band soft">
+<div class="wrap">
+ <h2>The data: five daily series, five years</h2>
+ <p class="say">The target is the S&P GSCI Carbon Emission Allowances index, which tracks EUA futures. The four predictors were chosen because each is a channel through which carbon demand moves.</p>
+ <div class="two">
+  <div>
+   <table class="stack">
+    <thead><tr><th>Series</th><th>Source ticker</th><th>Why the paper includes it</th></tr></thead>
+    <tbody id="vars"></tbody>
+   </table>
+   <p class="note" style="margin-top:10px">Daily data from March 2020 to March 2025, aligned to the EUA trading calendar: 1,258 rows each (Table 3).</p>
+  </div>
+  <div>
+   <h3>The gas channel, in one slider</h3>
+   <p style="font-size:15px">Power companies run whichever plant is cheaper. Coal emits more than twice as much CO₂ per unit of power as gas. When gas gets expensive, they switch to coal, emit more, and need more permits.</p>
+   <label class="sl"><span>Gas price (€/MWh)</span><input type="range" id="gasS" min="10" max="120" step="5" value="35"><output id="gasO">35</output></label>
+   <div class="stat"><div><b id="gCoal">€</b>coal plant cost</div><div><b id="gGas">€</b>gas plant cost</div><div><b id="gRun">–</b>runs first</div></div>
+   <p class="note">Cost per MWh = fuel cost + emissions × carbon price (fixed at €70). Coal: €30 fuel, 0.9 t CO₂. Gas: price ÷ 0.5 efficiency, 0.37 t CO₂. Round textbook numbers, not from the paper.</p>
+   <div class="hood"><b>One thing to notice</b>The paper explains gas through <b>European</b> power generation, but its ticker NG=F is the <b>US Henry Hub</b> contract. Europe's benchmark is the Dutch TTF, which drove the 2022 energy crisis. US and European gas prices came apart sharply in 2022.</div>
+  </div>
+ </div>
+ <h3 style="margin-top:26px">What the numbers look like (Table 3)</h3>
+ <div class="scroll"><table>
+  <thead><tr><th></th><th class="n">EUA</th><th class="n">Brent</th><th class="n">NatGas</th><th class="n">EUR/USD</th><th class="n">DAX</th></tr></thead>
+  <tbody id="desc"></tbody>
+ </table></div>
+ <p class="note" style="margin-top:8px">EUA here is in index points (69.5 to 449), not euros per tonne, even though the paper's charts label it €. The price roughly rose six-fold from 2020 to the 2022–23 peak, then fell back to around 300 points.</p>
+</div>
+</section>
+
+<section id="explore" class="band">
+<div class="wrap">
+ <h2>Exploring it: correlation and Granger causality</h2>
+ <p class="say">Before modelling, the authors looked at how the five series move together (Figure 4) and which ones carry information about future EUA prices (Figure 3).</p>
+ <div class="two">
+  <div>
+   <h3>Correlation of price levels (Figure 4)</h3>
+   <div class="heat" id="heat"></div>
+   <p style="margin-top:12px">EUA moves most with Brent (0.83) and against EUR/USD (−0.60). But these are correlations of <b>levels</b>, and both series trended over the same five years.</p>
+   <div class="easy"><b>Why levels can fool you</b>Your height and the price of a samosa both rose between ages 5 and 15. Their correlation is close to 1, yet neither causes the other: both just grew over time. Two series that wander can look tied together by chance. Correlating <b>daily changes</b> removes most of that illusion.</div>
+   <h3>See it happen</h3>
+   <p style="font-size:15px">Two random walks with no link at all. Draw new ones a few times and compare the two numbers.</p>
+   <canvas id="sc" height="220"></canvas>
+   <div class="stat"><div><b id="scL">–</b>correlation of levels</div><div><b id="scC">–</b>correlation of daily changes</div></div>
+   <button id="scNew" class="pri">Draw two new walks</button>
+  </div>
+  <div>
+   <h3>Granger causality (Figure 3)</h3>
+   <p><b>X Granger-causes Y</b> if past values of X improve a forecast of Y beyond what Y's own past already gives. It's a test of <b>predictive</b> usefulness, not of real cause and effect.</p>
+   <div class="easy"><b>An everyday version</b>To predict today's crowd at the campus canteen, you already know yesterday's crowd. Does also knowing yesterday's rain help? If yes, rain "Granger-causes" canteen crowds. The test compares the two forecasts and asks whether the improvement is bigger than chance (p below 0.05).</div>
+   <p>Lower p means stronger evidence. Only Brent crossed the line:</p>
+   <div class="gr" id="gr"></div>
+   <p class="note" style="margin-top:10px">p-values read off the bar chart in Figure 3, so they are approximate. The red line is 0.05.</p>
+   <div class="hood"><b>Why this matters later</b>Gas, EUR/USD and the DAX showed no predictive pull at the 5% level, yet all four predictors stayed in the models. That's allowed, since trees can pick up nonlinear links a linear Granger test misses. But it's a fair question to ask which inputs the winning model actually used.</div>
+  </div>
+ </div>
+</div>
+</section>
+
+<section id="prep" class="band dark">
+<div class="wrap">
+ <h2>Cleaning and features, without peeking at the future</h2>
+ <p class="say">The paper's biggest methodological claim is care about <b>data leakage</b>: no information from after day t may reach a forecast made for day t. Three steps carry that promise.</p>
+ <div class="two">
+  <div>
+   <h3>1. Filling missing days: forward, never backward</h3>
+   <p>Markets close on different holidays, so after aligning to the EUA calendar some predictor days are blank. Tap a method to fill the DAX gap on Wednesday and Thursday.</p>
+   <div class="days" id="days"></div>
+   <div class="row"><button id="ff" class="on">Forward fill</button><button id="bf">Backward fill</button></div>
+   <p id="fillMsg" style="margin-top:10px;font-size:15px"></p>
+   <h3 style="margin-top:22px">2. Scaling on training data only</h3>
+   <p>Every feature is squeezed into 0 to 1 with Min–Max scaling: x′ = (x − min) ÷ (max − min). The min and max come <b>from the training years only</b>, then the same numbers are reused on the test year.</p>
+   <div class="easy"><b>Why it matters</b>If the min and max came from all five years, the 2022 peak would be baked into how earlier days are scaled. A model trained on 2020–21 would quietly "know" how high prices go later. That's like marking a mock exam on a curve that includes next term's results.</div>
+  </div>
+  <div>
+   <h3>3. Volatility as a feature: GARCH(1,1)</h3>
+   <p>Calm days follow calm days, and wild days follow wild days. GARCH captures this <b>volatility clustering</b>. Today's variance is built from a long-run level, yesterday's surprise and yesterday's variance:</p>
+   <div class="eq">σ²ₜ = ω + α·ε²ₜ₋₁ + β·σ²ₜ₋₁<small>ε is the return surprise, σ² the variance. α is how strongly a shock hits, β how long volatility lingers. α + β must stay below 1.</small></div>
+   <canvas id="gc" height="240"></canvas>
+   <label class="sl"><span>α (shock)</span><input type="range" id="gA" min="0" max="0.3" step="0.01" value="0.1"><output id="gAo">0.10</output></label>
+   <label class="sl"><span>β (memory)</span><input type="range" id="gB" min="0" max="0.95" step="0.01" value="0.85"><output id="gBo">0.85</output></label>
+   <button id="gNew">New random shocks</button>
+   <p class="note" style="margin-top:8px">Bars: simulated daily returns. Line: GARCH volatility σ. Raise β and the calm and stormy stretches get longer.</p>
+   <div class="hood"><b>How the paper avoids leakage here</b>The GARCH model is fitted on training-period returns only, then used to forecast volatility forward into the test period. The series is also shifted back one day, so the forecast for day t sees only volatility up to day t − 1.</div>
+  </div>
+ </div>
+</div>
+</section>
+
+<section id="window" class="band">
+<div class="wrap two">
+ <div>
+  <h2>Turning a time series into rows: the 60-day window</h2>
+  <p class="say">Models learn from rows of inputs and a target. Each row here is the previous 60 trading days of every feature, and the target is the EUA price on the next day.</p>
+  <canvas id="wc" height="240"></canvas>
+  <label class="sl"><span>Slide the window</span><input type="range" id="wS" min="0" max="100" step="1" value="20"><output id="wO">20</output></label>
+  <p class="note">Yellow band: the 60 days of inputs (drawn shorter here to fit). Black dot: the next-day price the model must predict. Each step right makes one new training row.</p>
+ </div>
+ <div>
+  <h3>Same window, two shapes</h3>
+  <p>The tree models can't read sequences, so each window is <b>flattened</b> into one long row. The LSTM reads the window as a sequence, one day at a time.</p>
+  <div class="shape">
+   <div><b>Trees (DT, RF, LightGBM, XGBoost)</b><span class="mono">(rows, 60 × k)</span>One flat row of 60 × k numbers, where k is the number of features per day. Day 1's Brent and day 60's Brent are just two unrelated columns to a tree.</div>
+   <div><b>LSTM</b><span class="mono">(rows, 60, k)</span>A 3-D block: for each row, 60 time steps, each with k features. The LSTM walks through the 60 steps in order and keeps a memory.</div>
+  </div>
+  <div class="easy"><b>Rough row count</b>1,258 days minus the first 60 leaves about 1,198 windows. An 80/20 split gives about 958 rows to train on and about 240 to test, roughly April 2024 to March 2025. My arithmetic from the paper's numbers, not a figure the paper states.</div>
+  <div class="hood"><b>Why 60 days?</b>The authors tried 30, 45, 60 and 90 for the LSTM and kept 60 as a balance between short- and medium-term memory. About three months of trading.</div>
+ </div>
+</div>
+</section>
+
+<section id="models" class="band soft">
+<div class="wrap">
+ <h2>Five models, from one tree to a forest of corrections</h2>
+ <p class="say">The paper isn't inventing a new model. It runs five well-known ones on identical data and asks which family suits carbon prices. Pick one to see how it thinks.</p>
+ <div class="mods" id="mods"></div>
+ <div class="two">
+  <div class="mdet" id="mdet"></div>
+  <div>
+   <h3>Watch boosting build a forecast</h3>
+   <p style="font-size:15px">Each round adds one tiny tree (a single split) that fixes part of what's still wrong. The grey area on the right is "future" data the trees never saw.</p>
+   <canvas id="bc" height="260"></canvas>
+   <div class="stat"><div><b id="bR">0</b>rounds</div><div><b id="bE">–</b>training error (RMSE)</div></div>
+   <div class="row"><button id="bStep" class="pri">Add a tree</button><button id="b10">Add 10</button><button id="bReset">Reset</button></div>
+   <div class="hood"><b>Look at the grey area</b>However many trees you add, the forecast goes flat once it leaves the training range. Trees can only repeat values they have seen. That is why the paper's decision-tree chart (Figure 6) looks like steps, and a reason to feed trees <b>changes</b> rather than raw price levels when prices trend.</div>
+  </div>
+ </div>
+ <h3 style="margin-top:26px">The XGBoost objective, the one formula worth knowing</h3>
+ <div class="eq">L = Σᵢ l(yᵢ, ŷᵢ) + Σₖ Ω(fₖ),   Ω(f) = γ·T + ½·λ·Σⱼ wⱼ²<small>The first sum is the usual error on the training data. Ω charges each tree k a fee: γ per leaf (T leaves) and λ for large leaf values w. The model only adds complexity that pays for itself.</small></div>
+ <div class="easy"><b>An everyday version</b>A tutor marks your answers (the error term) but also deducts for padding (the Ω term). You learn to write answers that are correct and short. LightGBM grows its trees leaf by leaf, always splitting the leaf that helps most; XGBoost grows level by level. Both fix the previous trees' mistakes, which is why they beat a random forest that just averages independent trees.</div>
+ <h3 style="margin-top:22px">The settings they searched (Section 3.5.3)</h3>
+ <div class="scroll"><table>
+  <thead><tr><th>Model</th><th>Grid searched</th></tr></thead>
+  <tbody id="grid"></tbody>
+ </table></div>
+</div>
+</section>
+
+<section id="cv" class="band">
+<div class="wrap two">
+ <div>
+  <h2>Tuning without cheating: expanding-window folds</h2>
+  <p class="say">To pick settings, the trees were scored with GridSearchCV over TimeSeriesSplit, five folds, using mean squared error. Each fold trains on the past and validates on the stretch right after it.</p>
+  <div class="row"><button id="cvT" class="on">TimeSeriesSplit</button><button id="cvK">Ordinary 5-fold</button></div>
+  <div class="folds" id="folds"></div>
+  <div class="legend"><span style="--k:var(--ink)">train</span><span style="--k:var(--y)">validate</span><span style="--k:var(--b)">train on the future</span><span style="--k:var(--line)">unused</span></div>
+  <p id="cvMsg" style="margin-top:12px;font-size:15px"></p>
+ </div>
+ <div>
+  <div class="easy"><b>An everyday version</b>Ordinary k-fold is like preparing for an exam by practising on random past questions, including ones from after the exam date. TimeSeriesSplit only lets you practise on questions set before each mock test, which is how forecasting works in real life.</div>
+  <h3>Why the negative sign in "neg_mean_squared_error"?</h3>
+  <p>scikit-learn's GridSearchCV always <b>maximises</b> a score. To minimise squared error, it maximises the error with a minus sign in front. The setting with the highest −MSE is the one with the lowest MSE.</p>
+  <div class="hood"><b>One inconsistency to ask about</b>Section 3.5.3 says all tuning happened inside the training years and the test set was held out entirely. But Section 3.5.1.1 says each LSTM configuration was "trained and evaluated on a held-out test set" before the final settings were chosen. If the test year helped choose the LSTM's settings, its test score is slightly optimistic. It's probably a wording slip, and worth one question.</div>
+  <div class="hood"><b>Not quite identical inputs</b>Section 3.5.2 says input representations were "allowed to vary in a controlled manner": XGBoost did better on price levels, while LightGBM and random forest did better on differences and returns. So the comparison holds the data and splits fixed but not the exact features.</div>
+ </div>
+</div>
+</section>
+
+<section id="metrics" class="band dark">
+<div class="wrap">
+ <h2>Results: XGBoost first, LSTM last</h2>
+ <p class="say">All five were scored on the final 20% of days, on prices converted back from 0–1 scaling. Pick a metric to compare.</p>
+ <div class="two">
+  <div>
+   <div class="row" id="mBtns"><button data-m="0" class="on">R²</button><button data-m="1">RMSE</button><button data-m="2">MAE</button><button data-m="3">MAPE %</button></div>
+   <div class="bars" id="rbars"></div>
+   <p id="mMsg" style="margin-top:14px;font-size:15px"></p>
+   <div class="scroll" style="margin-top:14px"><table>
+    <thead><tr><th>Model</th><th class="n">R²</th><th class="n">RMSE</th><th class="n">MAE</th><th class="n">MAPE %</th></tr></thead>
+    <tbody id="t4"></tbody>
+   </table></div>
+   <p class="note" style="margin-top:8px">Table 4 of the paper. RMSE and MAE are in index points, on prices around 270–375 in the test period.</p>
+  </div>
+  <div>
+   <h3>The four metrics on five made-up days</h3>
+   <div class="eq">RMSE = √( (1/n)·Σ (yᵢ − ŷᵢ)² )<br>MAE = (1/n)·Σ |yᵢ − ŷᵢ|<br>MAPE = (100%/n)·Σ |yᵢ − ŷᵢ| ÷ yᵢ<br>R² = 1 − Σ(yᵢ − ŷᵢ)² ÷ Σ(yᵢ − ȳ)²</div>
+   <label class="sl"><span>Day 5 error</span><input type="range" id="eS" min="0" max="40" step="1" value="3"><output id="eO">3</output></label>
+   <div class="scroll"><table>
+    <thead><tr><th>Day</th><th class="n">Actual</th><th class="n">Predicted</th><th class="n">Error</th></tr></thead>
+    <tbody id="toy"></tbody>
+   </table></div>
+   <div class="stat" id="toyS"></div>
+   <div class="easy"><b>What to notice</b>Push day 5's error up. RMSE jumps faster than MAE, because squaring punishes one big miss more than several small ones. MAPE reads as "off by x% on average", which is why it's the easiest to explain to non-specialists.</div>
+  </div>
+ </div>
+ <div class="hood"><b>Why did the LSTM lose?</b>Section 5.4 argues it's not that LSTMs are bad for carbon prices. About 1,000 training rows is small for a neural network, and those rows span COVID, the 2022 energy crisis and Phase IV. With little data and shifting regimes, the LSTM behaved like a smooth average of recent prices, while boosted trees used the engineered lag and volatility features more sharply.</div>
+</div>
+</section>
+
+<section id="breaks" class="band">
+<div class="wrap two">
+ <div>
+  <h2>Structural breaks: when the rules of the game change</h2>
+  <p class="say">A structural break is a date after which the relationship between EUA prices and their drivers is different. The paper tests for two and finds both.</p>
+  <canvas id="cc" height="260"></canvas>
+  <label class="sl"><span>Candidate break day</span><input type="range" id="cS" min="15" max="105" step="1" value="40"><output id="cO">40</output></label>
+  <div class="stat"><div><b id="cF">–</b>Chow F-statistic</div><div><b id="cBest">–</b>best break found</div></div>
+  <p class="note">Toy series with a real break at day 70. The Chow test fits one line to everything, then two lines split at the candidate day, and asks whether two lines fit much better than one. Bigger F means stronger evidence.</p>
+ </div>
+ <div>
+  <div class="eq">F = [ (RSSₚ − RSS₁ − RSS₂) ÷ k ] ÷ [ (RSS₁ + RSS₂) ÷ (n − 2k) ]<small>RSSₚ is the error of one pooled line, RSS₁ and RSS₂ the errors of the two separate lines, k the number of coefficients in each line, n the number of days.</small></div>
+  <h3>What the paper found (Section 5.5)</h3>
+  <div class="gates">
+   <div><b>Jan 2021</b>Start of Phase IV. F = 45.46, p below 10⁻¹⁵.</div>
+   <div><b>Feb 2022</b>Russia–Ukraine war and energy shock. F = 218.72, p below 10⁻¹⁵.</div>
+   <div><b>Bai–Perron</b>Lets the data pick the dates: breaks around early 2021 and early 2024.</div>
+  </div>
+  <div class="easy"><b>An everyday version</b>A cricket team's batting average before and after a new coach. If the averages differ more than random form would explain, something structural changed. Chow tests a date you name; Bai–Perron searches for the dates itself, like the "best break found" number on the left.</div>
+  <div class="hood"><b>The catch the authors admit</b>They proved the regimes differ, but they still trained each model once on the whole 2020–2024 stretch. Training per regime would leave too little data (Section 5.6). That gap between finding breaks and using them is one of the most natural follow-up projects.</div>
+ </div>
+</div>
+</section>
+
+<section id="baseline" class="band dark">
+<div class="wrap two">
+ <div>
+  <h2>The missing baseline: "tomorrow = today"</h2>
+  <p class="say">The simplest forecast of tomorrow's price is today's price. It's called the naive or random-walk forecast, and the paper never reports it.</p>
+  <canvas id="nc" height="280"></canvas>
+  <label class="sl"><span>Daily volatility</span><input type="range" id="nS" min="0.5" max="4" step="0.1" value="2"><output id="nO">2.0%</output></label>
+  <div class="stat"><div><b id="nR2">–</b>R² of "no change"</div><div><b id="nMape">–</b>MAPE of "no change"</div></div>
+  <div class="row"><button id="nNew" class="pri">New random path</button></div>
+  <p class="note" style="margin-top:8px">A simulated random walk of 240 trading days starting at 320 points, roughly the shape of the test year. Yellow: actual. White: the naive forecast, which is just the yellow line moved one day right.</p>
+ </div>
+ <div>
+  <h3>Why this matters</h3>
+  <p>Look at the paper's Figures 5 to 9. Each forecast hugs the actual line but trails it by a day. A "no change" forecast also hugs the line, and it gets a high R² too: in this demo at 2% daily volatility, nine paths in ten score above 0.9. So a high R² and a tidy chart don't, on their own, show the model learned anything beyond yesterday's price.</p>
+  <div class="easy"><b>An everyday version</b>"Tomorrow's weather will be like today's" is right most days. A weather app only earns its place if it beats that rule, especially on the days the weather changes.</div>
+  <p>Set the slider near the EUA's real daily movement. If "no change" lands near 1.5% MAPE, then XGBoost's 0.99% is a big improvement, maybe surprisingly big for a liquid traded price. If it lands below 1%, XGBoost isn't beating it. Either way, the comparison is the missing number.</p>
+  <div class="hood"><b>What I couldn't check</b>The paper doesn't report the EUA index's daily volatility in the test year, and I don't have the data, so the demo is illustrative. Two standard fixes: report the naive forecast as a row in Table 4, and use a scale-free score such as MASE (the model's MAE divided by the naive forecast's MAE). Below 1 means it beats "no change". A Diebold–Mariano test then says whether the gap is bigger than chance.</div>
+ </div>
+</div>
+</section>
+
+<section id="critique" class="band">
+<div class="wrap">
+ <h2>Reading it critically: what holds, what to ask</h2>
+ <p class="say">A careful reader checks the paper against itself. None of these sinks it, and some are likely editing slips, but each makes a good, respectful question.</p>
+ <div class="obs" id="obs"></div>
+ <h3 style="margin-top:30px">Limits the authors state themselves (Section 6)</h3>
+ <div class="obs" id="lims"></div>
+</div>
+</section>
+
+<section id="next" class="band">
+<div class="wrap">
+ <h2>For the meeting with Divya Ma'am</h2>
+ <p class="say">She asked for your understanding of the paper and any ideas. Here is the paper in one breath, then three directions that build on it and could fit QRD 2027, where poster abstracts with early results are due 10 Jan.</p>
+ <div class="easy" style="border-color:#111;background:#fff;color:#111"><b>The paper in one breath</b>Using five years of daily EUA prices with oil, gas, EUR/USD and the DAX as inputs, and careful time-ordered splits, boosted trees (XGBoost, then LightGBM) forecast next-day carbon prices better than a random forest, a single tree or an LSTM. The likely reason is small, regime-shifting data, which suits trees over neural networks.</div>
+ <div class="qs" id="qs"></div>
+ <p style="margin-top:18px">A good opener: say back what the paper shows in your own words, ask the naive-baseline question as curiosity rather than criticism, then offer idea 1 as something you could run in two weeks.</p>
+</div>
+</section>
+
+<aside id="talk" aria-live="polite">
+ <div class="top"><h3 id="tT"></h3><span class="n" id="tN"></span></div>
+ <div class="prog"><i id="tP"></i></div>
+ <p class="txt" id="tX"></p>
+ <div class="row"><button id="tPrev">Back</button><button id="tNext" class="pri">Next</button><button id="tEnd" style="margin-left:auto">End talk</button></div>
+</aside>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let seed=7;const rnd=()=>{seed=(seed*1103515245+12345)%2147483648;return seed/2147483648};
+const gauss=()=>{let u=0,v=0;while(!u)u=rnd();v=rnd();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)};
+const tmpEl=document.createElement('i');tmpEl.style.display='none';document.body.appendChild(tmpEl);
+const css=n=>{tmpEl.style.color=`var(${n})`;return getComputedStyle(tmpEl).color};
+function ctx(c){const w=c.clientWidth,h=parseInt(c.getAttribute('height'),10)||240,d=devicePixelRatio||1;c.style.height=h+'px';c.width=w*d;c.height=h*d;const x=c.getContext('2d');x.setTransform(d,0,0,d,0,0);x.clearRect(0,0,w,h);return [x,w,h]}
+const inDark=c=>!!c.closest('.dark');
+const inkOf=c=>inDark(c)?'#f1f1f1':getComputedStyle(c).color;
+function line(x,pts,col,lw){x.beginPath();pts.forEach(([a,b],i)=>i?x.lineTo(a,b):x.moveTo(a,b));x.strokeStyle=col;x.lineWidth=lw||2;x.stroke()}
+const ros=[];function watch(c,fn){const r=new ResizeObserver(()=>fn());r.observe(c);ros.push(r)}
+const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
+function corr(a,b){const ma=mean(a),mb=mean(b);let s=0,sa=0,sb=0;for(let i=0;i<a.length;i++){s+=(a[i]-ma)*(b[i]-mb);sa+=(a[i]-ma)**2;sb+=(b[i]-mb)**2}return s/Math.sqrt(sa*sb)}
+
+/* ---------- pipeline ---------- */
+const ST=[
+ {n:'Collect',s:'5 daily series, 2020–2025',c:'<b>Collect.</b> Daily closing values from March 2020 to March 2025: the S&amp;P GSCI EUA index as the target, plus Brent crude, natural gas, EUR/USD and the DAX from Yahoo Finance.',t:['EUA','Brent','NatGas','EURUSD','DAX']},
+ {n:'Clean',s:'align, fill, drop',c:'<b>Clean.</b> Align every series to the EUA trading calendar, forward-fill holiday gaps (never backward), and drop fewer than 20 leftover blank rows, mostly in the DAX.',t:['EUA','Brent','NatGas','EURUSD','DAX','aligned table']},
+ {n:'Explore',s:'heatmap, Granger',c:'<b>Explore.</b> A correlation heatmap and Granger causality tests. Only Brent passes the Granger test at the 5% level, but all four predictors are kept.',t:['aligned table','correlations','Granger p-values']},
+ {n:'Engineer',s:'returns, GARCH, lags',c:'<b>Engineer.</b> Daily % changes, a GARCH(1,1) volatility series fitted on training data and lagged one day, and lagged EUA prices. Then Min–Max scaling fitted on the training years only.',t:['aligned table','returns','GARCH volatility','lags','scaler (train only)']},
+ {n:'Window',s:'60 days → next day',c:'<b>Window.</b> Slide a 60-day window along the data. Each window becomes one row; its target is the EUA price on the next day. Flattened for trees, a 3-D block for the LSTM.',t:['returns','GARCH volatility','lags','60-day rows']},
+ {n:'Split',s:'first 80% / last 20%',c:'<b>Split.</b> In time order, no shuffling: the first 80% of rows train the models and the last 20% (about the final year) are held out as the test set.',t:['60-day rows','train 80%','test 20%']},
+ {n:'Tune and train',s:'5 models, 5 folds',c:'<b>Tune and train.</b> LSTM, decision tree, random forest, LightGBM and XGBoost. Settings chosen by GridSearchCV over a 5-fold TimeSeriesSplit inside the training years.',t:['train 80%','LSTM','DT','RF','LightGBM','XGBoost']},
+ {n:'Evaluate',s:'R², RMSE, MAE, MAPE',c:'<b>Evaluate.</b> Predict the test year, undo the scaling, and score with R², RMSE, MAE and MAPE. XGBoost wins with MAPE 0.99%; the LSTM is last at 2.39%.',t:['test 20%','XGBoost','Table 4']}
+];
+const CH=['EUA','Brent','NatGas','EURUSD','DAX','aligned table','correlations','Granger p-values','returns','GARCH volatility','lags','scaler (train only)','60-day rows','train 80%','test 20%','LSTM','DT','RF','LightGBM','XGBoost','Table 4'];
+$('pipe').innerHTML=ST.map((s,i)=>`<div class="node" id="n${i}"><b>${s.n}</b><small>${s.s}</small></div>`).join('');
+let pi=0,pt=null;
+function pdraw(){ST.forEach((s,i)=>{const e=$('n'+i);e.classList.toggle('act',i===pi);e.classList.toggle('done',i<pi)});$('pcap').innerHTML=ST[pi].c;const on=ST[pi].t;$('tray').innerHTML=CH.filter(c=>on.includes(c)).map(c=>`<span class="chip on">${c}</span>`).join('')}
+function pstop(){clearInterval(pt);pt=null;$('pPlay').textContent='Play pipeline'}
+function pplay(){pstop();$('pPlay').textContent='Pause';pt=setInterval(()=>{pi=(pi+1)%ST.length;pdraw()},2800)}
+$('pNext').onclick=()=>{pstop();pi=(pi+1)%ST.length;pdraw()};
+$('pPrev').onclick=()=>{pstop();pi=(pi-1+ST.length)%ST.length;pdraw()};
+$('pPlay').onclick=()=>pt?pstop():pplay();
+pdraw();
+
+/* ---------- market ---------- */
+$('phases').innerHTML=[['Phase I','2005–2007',0],['Phase II','2008–2012',0],['Phase III','2013–2020',1],['Phase IV','2021–2030',1]].map(([a,b,c])=>`<div class="${c?'in':''}"><b>${a}</b>${b}${c?'<br><small>in the data</small>':''}</div>`).join('');
+const COST=[8,12,18,25,31,40,52,64,80,110];
+function market(){
+ const cap=+$('capS').value;$('capO').textContent=cap;const cut=100-cap,k=cut/10;
+ $('mCut').textContent=cut+' t';$('mPrice').textContent=k?'€'+COST[k-1]:'€0';
+ $('fac').innerHTML=COST.map((c,i)=>`<div class="fr${i<k?' cut':''}"><span>Factory ${i+1}</span><i><span style="width:${c/110*100}%"></span></i><em>€${c}/t ${i<k?'cuts':'buys'}</em></div>`).join('');
+}
+$('capS').oninput=market;market();
+
+/* ---------- data ---------- */
+const V=[['EUA index','S&P GSCI Carbon EUA','The target: the price of the right to emit one tonne of CO₂.'],['Brent crude','BZ=F','A broad signal of global energy demand and economic activity, and of commodity-market mood.'],['Natural gas','NG=F','Fuel switching between gas and coal power changes how many permits are needed.'],['EUR/USD','EURUSD=X','Moves the euro cost of energy bought in dollars and reflects global risk appetite.'],['DAX index','^GDAXI','German stocks as a forward-looking read on European industrial activity.']];
+$('vars').innerHTML=V.map(r=>`<tr>${r.map((c,i)=>`<td${i===1?' class="mono"':''}>${c}</td>`).join('')}</tr>`).join('');
+const D=[['mean','289.3','75.9','3.58','1.106','15,507'],['std','98.2','19.6','1.83','0.060','2,529'],['min','69.5','19.3','1.48','0.960','8,741'],['median','312.3','78.4','2.85','1.091','15,424'],['max','449.0','128.0','9.68','1.234','23,420']];
+$('desc').innerHTML=D.map(r=>`<tr>${r.map((c,i)=>i?`<td class="n">${c}</td>`:`<td>${c}</td>`).join('')}</tr>`).join('');
+function gasF(){const g=+$('gasS').value;$('gasO').textContent=g;const coal=30+0.9*70,gas=g/0.5+0.37*70;$('gCoal').textContent='€'+coal.toFixed(0);$('gGas').textContent='€'+gas.toFixed(0);$('gRun').textContent=gas<coal?'gas':'coal'}
+$('gasS').oninput=gasF;gasF();
+
+/* ---------- heatmap ---------- */
+const HL=['EUA','Brent','Gas','EURUSD','DAX'];
+const HM=[[1,.83,.40,-.60,.41],[.83,1,.61,-.52,.28],[.40,.61,1,-.38,-.19],[-.60,-.52,-.38,1,-.18],[.41,.28,-.19,-.18,1]];
+function hcol(v){const a=Math.abs(v);return v>=0?`rgba(36,87,230,${0.12+a*0.88})`:`rgba(217,58,63,${0.12+a*0.88})`}
+$('heat').innerHTML='<div class="h"></div>'+HL.map(l=>`<div class="h">${l}</div>`).join('')+HM.map((r,i)=>`<div class="h">${HL[i]}</div>`+r.map(v=>`<div style="background:${hcol(v)};color:${Math.abs(v)>.45?'#fff':'inherit'}">${v.toFixed(2)}</div>`).join('')).join('');
+const GR=[['Brent',.01],['DAX',.16],['EUR/USD',.57],['Natural gas',.58]];
+$('gr').innerHTML=GR.map(([n,p])=>`<div class="g"><span>${n}</span><div class="tr"><i class="${p<.05?'sig':''}" style="width:${Math.max(p/.65*100,1.5)}%"></i><span class="th" style="left:${.05/.65*100}%"></span></div><em>≈${p.toFixed(2)}</em></div>`).join('');
+
+/* ---------- spurious correlation ---------- */
+let SA=[],SB=[];
+function walks(){SA=[0];SB=[0];for(let i=1;i<250;i++){SA.push(SA[i-1]+gauss());SB.push(SB[i-1]+gauss())}}
+function scDraw(){const c=$('sc');const [x,w,h]=ctx(c);if(!w)return;const all=SA.concat(SB),lo=Math.min(...all),hi=Math.max(...all);const X=i=>12+i/(SA.length-1)*(w-24),Y=v=>h-14-(v-lo)/(hi-lo||1)*(h-28);line(x,SA.map((v,i)=>[X(i),Y(v)]),css('--a')||'#2457e6',2);line(x,SB.map((v,i)=>[X(i),Y(v)]),css('--b')||'#d93a3f',2);
+ const dA=SA.slice(1).map((v,i)=>v-SA[i]),dB=SB.slice(1).map((v,i)=>v-SB[i]);$('scL').textContent=corr(SA,SB).toFixed(2);$('scC').textContent=corr(dA,dB).toFixed(2)}
+$('scNew').onclick=()=>{walks();scDraw()};walks();watch($('sc'),scDraw);
+
+/* ---------- fill ---------- */
+const DAYS=[['Mon','15,100'],['Tue','15,180'],['Wed',''],['Thu',''],['Fri','15,420'],['Mon','15,390'],['Tue','15,460'],['Wed','15,520'],['Thu','15,480'],['Fri','15,600']];
+let fmode='f';
+function fill(){$('days').innerHTML=DAYS.map(([d,v],i)=>{let val=v,cls='';if(!v){if(fmode==='f'){val='15,180';cls='fill'}else{val='15,420';cls='leak'}}return `<div class="${cls||''}${!v?' gap':''}"><small>${d}</small>${val}</div>`}).join('');
+ $('fillMsg').innerHTML=fmode==='f'?'Wednesday and Thursday copy Tuesday\'s 15,180: the last value anyone could have known. Safe.':'Wednesday and Thursday copy Friday\'s 15,420. A forecast made on Wednesday would be using Friday\'s close, two days before it happened. That is look-ahead bias.';
+ $('ff').classList.toggle('on',fmode==='f');$('bf').classList.toggle('on',fmode==='b')}
+$('ff').onclick=()=>{fmode='f';fill()};$('bf').onclick=()=>{fmode='b';fill()};fill();
+
+/* ---------- GARCH ---------- */
+let GZ=[];function gz(){GZ=[];for(let i=0;i<220;i++)GZ.push(gauss())}
+function garch(){let a=+$('gA').value,b=+$('gB').value;if(a+b>0.99){b=+(0.99-a).toFixed(2);$('gB').value=b}$('gAo').textContent=a.toFixed(2);$('gBo').textContent=b.toFixed(2);
+ const v=0.015**2,om=v*(1-a-b);let s2=v,e=0;const R=[],S=[];GZ.forEach(z=>{s2=om+a*e*e+b*s2;const s=Math.sqrt(s2);e=s*z;R.push(e);S.push(s)});
+ const c=$('gc');const [x,w,h]=ctx(c);if(!w)return;const m=Math.max(...R.map(Math.abs),...S)*1.05||1;const mid=h/2,X=i=>10+i/(R.length-1)*(w-20),Y=r=>mid-r/m*(h/2-10);
+ x.fillStyle='#777';R.forEach((r,i)=>{x.fillRect(X(i)-1,Math.min(mid,Y(r)),Math.max(1.5,(w-20)/R.length-0.6),Math.abs(Y(r)-mid))});
+ line(x,S.map((s,i)=>[X(i),Y(s)]),'#ffe102',2.5);line(x,S.map((s,i)=>[X(i),Y(-s)]),'#ffe102',2.5)}
+$('gA').oninput=garch;$('gB').oninput=garch;$('gNew').onclick=()=>{gz();garch()};gz();watch($('gc'),garch);
+
+/* ---------- window ---------- */
+const WS=[];{let p=100;for(let i=0;i<140;i++){p+=gauss()*1.6+0.08;WS.push(p)}}
+function wdraw(){const s=+$('wS').value;$('wO').textContent='row '+(s+1);const c=$('wc');const [x,w,h]=ctx(c);if(!w)return;const L=30,lo=Math.min(...WS),hi=Math.max(...WS),X=i=>12+i/(WS.length-1)*(w-24),Y=v=>h-16-(v-lo)/(hi-lo)*(h-32);
+ x.fillStyle='rgba(255,225,2,.55)';x.fillRect(X(s),8,X(s+L-1)-X(s),h-16);line(x,WS.map((v,i)=>[X(i),Y(v)]),inkOf(c),2);
+ const t=s+L;x.beginPath();x.arc(X(t),Y(WS[t]),7,0,7);x.fillStyle=inkOf(c);x.fill();x.font='600 12px Inter';x.fillStyle=inkOf(c);x.fillText('inputs: 60 days',X(s)+6,22);x.fillText('target',Math.min(X(t)+10,w-50),Y(WS[t])-10)}
+$('wS').max=WS.length-31;$('wS').oninput=wdraw;watch($('wc'),wdraw);
+
+/* ---------- models ---------- */
+const M=[
+ ['Decision tree','<h3>Decision tree</h3><p>Asks a chain of yes/no questions, such as "was yesterday\'s price above 310?" then "was Brent above 80?", and predicts the average price of the training days that ended in the same leaf.</p><div class="easy"><b>Everyday version</b>Guessing a flat\'s rent: "Koramangala? Two bedrooms? Furnished?" Each answer narrows the group, and you quote that group\'s average rent.</div><p>Easy to read, but jumpy: small data changes can reshape the whole tree. Its forecast is a staircase, as in Figure 6. Here it scored R² 0.844, MAPE 2.18%.</p>'],
+ ['Random forest','<h3>Random forest</h3><p>Grows hundreds of deep trees, each on a random resample of the rows and with a random subset of features at each split, then averages them. Averaging cancels out much of each tree\'s noise.</p><div class="easy"><b>Everyday version</b>Ask 200 seniors to guess the cut-off for a course, each having seen a slightly different set of past years. The average guess beats almost any single one.</div><p>Trees are built independently, so later trees don\'t learn from earlier mistakes. Here: R² 0.938, MAPE 1.29%.</p>'],
+ ['LightGBM','<h3>LightGBM</h3><p>Gradient boosting: trees are added one after another, each fitted to the errors left by all the trees before it. LightGBM grows each tree <b>leaf-wise</b>, always splitting the leaf that reduces error most, and bins values into histograms to train fast.</p><div class="easy"><b>Everyday version</b>Correcting an essay in rounds. Each round you fix the worst remaining problem instead of re-reading every paragraph equally.</div><p>Here: R² 0.961, MAPE 1.05%, a close second.</p>'],
+ ['XGBoost','<h3>XGBoost</h3><p>Also gradient boosting, grown level by level, with an explicit penalty on tree size and leaf values (the Ω term below). It uses second-order information about the loss to make each step better-aimed, plus row and column subsampling to stay robust.</p><div class="easy"><b>Everyday version</b>The same essay rounds, but with a word limit, so each fix must earn its space.</div><p>The winner: R² 0.967, RMSE 3.85, MAE 3.10, MAPE 0.99%.</p>'],
+ ['LSTM','<h3>LSTM (long short-term memory)</h3><p>A recurrent neural network that reads the 60 days in order and keeps a memory cell. Three gates decide what to forget, what to write and what to output at each step. Final setup: 1 layer, 128 units, 60-day window, Huber loss, Adam with learning rate 0.001.</p><div class="easy"><b>Everyday version</b>Taking notes in a long lecture. You cross out what\'s no longer relevant (forget gate), write down what\'s new and important (input gate), and decide what to say when asked (output gate).</div><p>Powerful with lots of stable data. With about 1,000 rows across shifting regimes it came last: R² 0.847, MAPE 2.39%.</p>']
+];
+let mi=3;function mdraw(){$('mods').innerHTML=M.map((m,i)=>`<button data-i="${i}" class="${i===mi?'on':''}">${m[0]}</button>`).join('');$('mdet').innerHTML=M[mi][1]}
+$('mods').onclick=e=>{const b=e.target.closest('button');if(b){mi=+b.dataset.i;mdraw()}};mdraw();
+const GRID=[['XGBoost','trees 100 or 200; learning rate 0.05 or 0.1; depth 3 or 5; row sample 0.7 or 0.8; column sample 0.7 or 0.8'],['LightGBM','trees 100 or 200; learning rate 0.05 or 0.1; depth 5, 10 or unlimited; leaves 31 or 50'],['Random forest','trees 100 or 200; depth 10, 20 or unlimited; min split 2 or 5; min leaf 1 or 2'],['LSTM','window 30, 45, 60 or 90; 1 or 2 layers; 64, 128 or 256 units; Huber or MSE loss']];
+$('grid').innerHTML=GRID.map(([a,b])=>`<tr><td>${a}</td><td>${b}</td></tr>`).join('');
+
+/* ---------- boosting ---------- */
+const BX=[],BY=[];{seed=11;for(let i=0;i<48;i++){const x=i/47;BX.push(x);BY.push(1.4*x+0.35*Math.sin(x*9)+gauss()*0.06)}}
+const TR=BX.map(x=>x<=0.72);let BP=BX.map(()=>0),bRounds=0,stumps=[];
+function fitStump(res){let best=null;const xs=BX.filter((x,i)=>TR[i]);for(let k=0;k<xs.length-1;k++){const t=(xs[k]+xs[k+1])/2;let sl=0,nl=0,sr=0,nr=0;BX.forEach((x,i)=>{if(!TR[i])return;if(x<=t){sl+=res[i];nl++}else{sr+=res[i];nr++}});const ml=sl/nl,mr=sr/nr;let err=0;BX.forEach((x,i)=>{if(TR[i])err+=(res[i]-(x<=t?ml:mr))**2});if(!best||err<best.e)best={t,ml,mr,e:err}}return best}
+const base=mean(BY.filter((y,i)=>TR[i]));
+function bPred(x){let p=base;stumps.forEach(s=>p+=0.4*(x<=s.t?s.ml:s.mr));return p}
+function bStep(n){for(let j=0;j<n;j++){const res=BY.map((y,i)=>y-bPred(BX[i]));stumps.push(fitStump(res));bRounds++}bDraw()}
+function bDraw(){const c=$('bc');const [x,w,h]=ctx(c);if(!w)return;const lo=-0.3,hi=1.8,X=v=>14+v*(w-28),Y=v=>h-14-(v-lo)/(hi-lo)*(h-28);const ink=inkOf(c);
+ x.fillStyle='rgba(127,127,127,.18)';x.fillRect(X(0.725),0,w-X(0.725),h);
+ BX.forEach((bx,i)=>{x.beginPath();x.arc(X(bx),Y(BY[i]),3.5,0,7);x.fillStyle=TR[i]?ink:'#888';x.fill()});
+ const pts=[];for(let k=0;k<=300;k++){const v=k/300;pts.push([X(v),Y(bRounds?bPred(v):base)])}line(x,pts,css('--b')||'#d93a3f',2.5);
+ let se=0,n=0;BX.forEach((bx,i)=>{if(TR[i]){se+=(BY[i]-(bRounds?bPred(bx):base))**2;n++}});$('bR').textContent=bRounds;$('bE').textContent=Math.sqrt(se/n).toFixed(3);
+ x.font='600 12px Inter';x.fillStyle=ink;x.fillText('future (unseen)',X(0.74),18)}
+$('bStep').onclick=()=>bStep(1);$('b10').onclick=()=>bStep(10);$('bReset').onclick=()=>{stumps=[];bRounds=0;bDraw()};watch($('bc'),bDraw);
+
+/* ---------- CV ---------- */
+let cvm='t';
+function cvDraw(){let rows='';if(cvm==='t'){for(let f=0;f<5;f++){const tr=2+f*2;rows+=`<div class="fold"><span>Fold ${f+1}</span>${Array.from({length:12},(_,i)=>`<i class="${i<tr?'t':i<tr+2?'v':''}"></i>`).join('')}</div>`}
+ $('cvMsg').textContent='Training always ends before validation starts, and the training set grows each fold. Every score is an honest "forecast the next stretch" test.'}
+ else{const order=[3,9,0,6,11,1,7,4,10,2,8,5];for(let f=0;f<5;f++){const val=order.slice(f*2,f*2+2+(f===4?2:0));const firstVal=Math.min(...val);rows+=`<div class="fold"><span>Fold ${f+1}</span>${Array.from({length:12},(_,i)=>`<i class="${val.includes(i)?'v':i>firstVal?'x':'t'}"></i>`).join('')}</div>`}
+ $('cvMsg').textContent='Shuffled folds train on months that come after the validation months (red). The model gets to learn from the future, so the scores look better than any real forecast could be.'}
+ $('folds').innerHTML=rows;$('cvT').classList.toggle('on',cvm==='t');$('cvK').classList.toggle('on',cvm==='k')}
+$('cvT').onclick=()=>{cvm='t';cvDraw()};$('cvK').onclick=()=>{cvm='k';cvDraw()};cvDraw();
+
+/* ---------- results ---------- */
+const T4=[['LSTM',.8465,8.9,7.35,2.39],['Decision tree',.8439,8.43,6.79,2.18],['Random forest',.9375,5.34,4,1.29],['LightGBM',.9614,4.19,3.24,1.05],['XGBoost',.9674,3.85,3.1,.99]];
+$('t4').innerHTML=T4.map(r=>`<tr class="${r[0]==='XGBoost'?'best':''}"><td>${r[0]}</td>${r.slice(1).map(v=>`<td class="n">${v}</td>`).join('')}</tr>`).join('');
+const MM=['Higher is better: the share of the price\'s variation the forecast explains. Note how close all five are; on trending prices, R² flatters everyone.','Lower is better: typical size of an error, in index points, with big misses weighted more. XGBoost\'s 3.85 is about 1.2% of a 320-point price.','Lower is better: the average miss in index points. XGBoost is off by about 3 points a day.','Lower is better: the average miss as a percentage. XGBoost misses by about 1% a day, the LSTM by about 2.4%.'];
+let mk=0;function rDraw(){const vals=T4.map(r=>r[mk+1]),mx=Math.max(...vals),lo=mk===0?0.8:0;const best=mk===0?Math.max(...vals):Math.min(...vals);
+ $('rbars').innerHTML=T4.map(r=>{const v=r[mk+1];return `<div class="bar${v===best?' best':''}"><span>${r[0]}</span><div><i style="width:${((v-lo)/(mx-lo)*78).toFixed(1)}%"><span>${v}</span></i></div></div>`}).join('');
+ $('mMsg').textContent=MM[mk]+(mk===0?' Bars start at 0.8 so the gaps are visible.':'');[...$('mBtns').children].forEach(b=>b.classList.toggle('on',+b.dataset.m===mk))}
+$('mBtns').onclick=e=>{const b=e.target.closest('button');if(b){mk=+b.dataset.m;rDraw()}};rDraw();
+const TA=[300,305,298,310,320],TPb=[302,303,300,307];
+function toy(){const e=+$('eS').value;$('eO').textContent=e;const P=TPb.concat([320-e]);let se=0,ae=0,ape=0;const m=mean(TA);let st=0;
+ $('toy').innerHTML=TA.map((a,i)=>{const d=a-P[i];se+=d*d;ae+=Math.abs(d);ape+=Math.abs(d)/a;st+=(a-m)**2;return `<tr><td>${i+1}</td><td class="n">${a}</td><td class="n">${P[i]}</td><td class="n">${d>0?'+':''}${d}</td></tr>`}).join('');
+ const n=TA.length;$('toyS').innerHTML=[['RMSE',Math.sqrt(se/n).toFixed(2)],['MAE',(ae/n).toFixed(2)],['MAPE',(ape/n*100).toFixed(2)+'%'],['R²',(1-se/st).toFixed(3)]].map(([a,b])=>`<div><b>${b}</b>${a}</div>`).join('')}
+$('eS').oninput=toy;toy();
+
+/* ---------- Chow ---------- */
+const CY=[];{seed=23;for(let i=0;i<120;i++)CY.push((i<70?10+0.05*i:16+0.02*i)+gauss()*0.9)}
+function ols(a,b){const n=b-a;let sx=0,sy=0,sxx=0,sxy=0;for(let i=a;i<b;i++){sx+=i;sy+=CY[i];sxx+=i*i;sxy+=i*CY[i]}const sl=(n*sxy-sx*sy)/(n*sxx-sx*sx),ic=(sy-sl*sx)/n;let r=0;for(let i=a;i<b;i++)r+=(CY[i]-ic-sl*i)**2;return {sl,ic,r}}
+function chowF(t){const p=ols(0,120),a=ols(0,t),b=ols(t,120),k=2,n=120;return ((p.r-a.r-b.r)/k)/((a.r+b.r)/(n-2*k))}
+let bestT=15,bestF=0;for(let t=15;t<=105;t++){const f=chowF(t);if(f>bestF){bestF=f;bestT=t}}
+function cDraw(){const t=+$('cS').value;$('cO').textContent=t;const c=$('cc');const [x,w,h]=ctx(c);if(!w)return;const lo=Math.min(...CY)-1,hi=Math.max(...CY)+1,X=i=>12+i/119*(w-24),Y=v=>h-12-(v-lo)/(hi-lo)*(h-24);const ink=inkOf(c);
+ CY.forEach((v,i)=>{x.beginPath();x.arc(X(i),Y(v),2.6,0,7);x.fillStyle='#888';x.fill()});
+ const p=ols(0,120),a=ols(0,t),b=ols(t,120);x.setLineDash([6,5]);line(x,[[X(0),Y(p.ic)],[X(119),Y(p.ic+p.sl*119)]],ink,1.5);x.setLineDash([]);
+ line(x,[[X(0),Y(a.ic)],[X(t-1),Y(a.ic+a.sl*(t-1))]],css('--b')||'#d93a3f',3);line(x,[[X(t),Y(b.ic+b.sl*t)],[X(119),Y(b.ic+b.sl*119)]],css('--b')||'#d93a3f',3);
+ x.fillStyle='rgba(255,225,2,.9)';x.fillRect(X(t)-1,0,2.5,h);$('cF').textContent=chowF(t).toFixed(1);$('cBest').textContent='day '+bestT}
+$('cS').oninput=cDraw;watch($('cc'),cDraw);
+
+/* ---------- naive baseline ---------- */
+let NZ=[];function nz(){NZ=[];for(let i=0;i<241;i++)NZ.push(gauss())}
+function nDraw(){const s=+$('nS').value/100;$('nO').textContent=(s*100).toFixed(1)+'%';const P=[320];for(let i=1;i<241;i++)P.push(P[i-1]*Math.exp(s*NZ[i]-s*s/2));
+ const A=P.slice(1),F=P.slice(0,-1),m=mean(A);let se=0,st=0,ape=0;A.forEach((a,i)=>{se+=(a-F[i])**2;st+=(a-m)**2;ape+=Math.abs(a-F[i])/a});
+ $('nR2').textContent=(1-se/st).toFixed(3);$('nMape').textContent=(ape/A.length*100).toFixed(2)+'%';
+ const c=$('nc');const [x,w,h]=ctx(c);if(!w)return;const lo=Math.min(...P),hi=Math.max(...P),X=i=>12+i/240*(w-24),Y=v=>h-14-(v-lo)/(hi-lo||1)*(h-28);
+ line(x,A.map((v,i)=>[X(i+1),Y(v)]),'#ffe102',2.5);line(x,F.map((v,i)=>[X(i+1),Y(v)]),'#f1f1f1',1.5)}
+$('nS').oninput=nDraw;$('nNew').onclick=()=>{nz();nDraw()};seed=5;nz();watch($('nc'),nDraw);
+
+/* ---------- critique ---------- */
+const OB=[
+ ['Ask first','y','No naive baseline','Tables and charts compare five models with each other but not with "tomorrow = today". A row for the random-walk forecast, plus MASE or a Diebold–Mariano test, would show how much real skill the 0.99% MAPE represents.'],
+ ['Ask first','y','US gas for a European story','The text explains gas through European fuel switching, but the ticker NG=F is US Henry Hub. Dutch TTF is the European benchmark and moved very differently in 2022. Swapping it in may change gas from "not significant" to useful.'],
+ ['Likely a slip','','Two sets of LSTM numbers','Section 3.5.1.1 says the chosen LSTM reached RMSE 7.65 and R² 0.887. Table 4 reports RMSE 8.9 and R² 0.8465. Perhaps one is a validation score and one a test score; the paper doesn\'t say.'],
+ ['Likely a slip','','Test window dates','Section 5.6 says the test set spans July 2024 to April 2025, but the data ends in March 2025, and most result charts start around April 2024. Section 4 also points to "Table 3" for the metrics, which are in Table 4.'],
+ ['Worth a question','','Was the test year used to pick LSTM settings?','3.5.1.1 says each LSTM configuration was evaluated on a held-out test set; 3.5.3 says all tuning stayed inside the training years. If the first is literal, the LSTM\'s settings saw the test year.'],
+ ['Worth a question','','Index points labelled as euros','The target is the S&P GSCI EUA index (69.5 to 449 points). Charts label it "EUA Price (€)". Converting to €/tonne, or saying "index points", would make RMSE easier to read.'],
+ ['Worth a question','','Correlation and Granger on levels','The heatmap correlates price levels, which trend together. And only Brent passes Granger, yet all four predictors are used. Feature importance or SHAP on the final XGBoost would show which inputs really mattered.'],
+ ['Worth a question','','Features differ by model','Section 3.5.2 lets XGBoost use price levels while RF and LightGBM use differences. That is reasonable, but part of XGBoost\'s lead may come from its inputs rather than the algorithm.']
+];
+$('obs').innerHTML=OB.map(([l,c,t,p])=>`<div><span class="lvl ${c}">${l}</span><b>${t}</b><p>${p}</p></div>`).join('');
+const LI=[['Only the EU market','Results may not carry over to China\'s national ETS or California\'s cap-and-trade, which have different rules and liquidity.'],['Few drivers','No policy announcements, geopolitical events, climate shocks, firm emission disclosures or news and social-media sentiment.'],['Short, uneven sample','Five years with COVID, an energy crisis and a new phase. Too little to train and test a separate model per regime.'],['Trained once','No online learning or rolling retraining, though the market keeps changing. Black-box models are also hard for policymakers to interpret.']];
+$('lims').innerHTML=LI.map(([t,p])=>`<div><b>${t}</b><p>${p}</p></div>`).join('');
+const QS=[['1. Add the baseline and test it','Rebuild the XGBoost pipeline on public data, add the random-walk forecast, and report MASE and a Diebold–Mariano test. Small, quick, and it answers the paper\'s biggest open question. Good early results for a poster.'],['2. Retrain through the breaks','Compare one-shot training with a rolling or expanding retrain, and report errors before and after Feb 2022. It turns the paper\'s own structural-break finding into a forecasting method.'],['3. Take it to India','Run the same pipeline on an Indian series such as MCX crude or the Nifty Energy index, with SHAP to show which drivers matter. It fits QRD\'s Indian-markets focus and extends the paper\'s first stated limitation.']];
+$('qs').innerHTML=QS.map(([t,p])=>`<div><b>${t}</b><p>${p}</p></div>`).join('');
+
+/* ---------- guided talk ---------- */
+const go=id=>document.getElementById(id).scrollIntoView({behavior:RM?'auto':'smooth',block:'start'});
+const TALK=[
+ ['The question','hero',()=>{pstop();pi=0;pdraw()},"This paper asks a practical question: can machine learning forecast tomorrow's price of an EU carbon permit, using oil, gas, the euro and German stocks as clues? It doesn't invent a new model. It runs five well-known models on the same data with careful time-ordered testing, and asks which family suits carbon prices."],
+ ['The pipeline','hero',()=>{pi=0;pdraw();pplay()},"Here is the whole study in eight steps. Collect five daily series from 2020 to 2025. Clean them without peeking ahead. Explore how they relate. Engineer features like returns and GARCH volatility. Turn the series into 60-day windows. Split by time, 80% to train and 20% to test. Tune and train five models. Then score them on the final year."],
+ ['Cap-and-trade','market',()=>{pstop();$('capS').value=50;market()},"First, what's being priced. The EU caps total emissions and splits the cap into permits, one per tonne of CO₂. Firms that can cut cheaply sell permits; firms that can't, buy them. In the demo, lowering the cap forces more factories to cut, and the price rises to the cost of the last tonne that must go. The data covers the end of Phase III and the start of Phase IV, which tightened the cap."],
+ ['The data','data',null,"The target is the S&P GSCI index that tracks EUA futures. Brent stands for global energy demand, gas for fuel switching in power plants, EUR/USD for currency and risk mood, and the DAX for European industrial activity. One detail to remember: the gas series is the US contract, while the story the paper tells is about European gas."],
+ ['Correlation is not enough','explore',()=>{walks();scDraw()},"The heatmap shows EUA moving closely with Brent. But these are price levels, and anything that trends over five years can look related. The demo draws two random walks with no link at all, and their levels often correlate strongly while their daily changes don't. The Granger test is stricter: only Brent's past helped predict EUA at the 5% level."],
+ ['No peeking ahead','prep',()=>{fmode='b';fill()},"The paper takes data leakage seriously. Missing days are filled forward, never backward, because backward filling would let Wednesday's forecast use Friday's price. Scaling uses only the training years' min and max. And the GARCH volatility model is fitted on training data, then lagged a day."],
+ ['Volatility clustering','prep',()=>{fmode='f';fill();$('gB').value=.9;garch()},"GARCH captures the fact that calm days follow calm days and stormy days follow stormy days. Today's variance depends on yesterday's shock through alpha and on yesterday's variance through beta. Raise beta in the demo and the calm and stormy stretches get longer."],
+ ['Sixty-day windows','window',()=>{$('wS').value=40;wdraw()},"Models need rows, so a 60-day window slides along the data. Each window is one row of inputs, and the target is the next day's price. Trees get the window flattened into one long row. The LSTM gets it as a sequence it reads day by day."],
+ ['Five models','models',()=>{mi=3;mdraw();stumps=[];bRounds=0;bStep(5)},"A single decision tree asks yes-or-no questions and predicts a group average. A random forest averages many independent trees. LightGBM and XGBoost build trees one after another, each fixing the last ones' mistakes. The boosting demo shows that, and also a key weakness: past the training range, trees go flat because they can only repeat values they've seen."],
+ ['Honest tuning','cv',()=>{cvm='k';cvDraw()},"To choose settings, the tree models used five expanding-window folds: always train on the past, validate on what comes right after. Ordinary shuffled folds would let the model learn from the future. One sentence about the LSTM suggests its settings may have been checked on the test year, which is worth asking about."],
+ ['The results','metrics',()=>{cvm='t';cvDraw();mk=3;rDraw()},"XGBoost wins with an average error of about 1% a day, LightGBM is a close second, and the LSTM is last at 2.4%. The authors argue the LSTM lost because a thousand rows across shifting regimes is too little for a neural network, not because LSTMs are wrong for this problem."],
+ ['Structural breaks','breaks',()=>{$('cS').value=bestT;cDraw()},"The relationship between carbon prices and their drivers changed. Chow tests at the start of Phase IV and at the Russia–Ukraine war both reject stability strongly, with F-statistics of 45 and 219. Yet each model was trained once on the whole period. Using those breaks is a natural next step."],
+ ['The missing baseline','baseline',()=>{nDraw()},"The most important question. The simplest forecast is tomorrow equals today. On a trending price it also gets a high R² and also hugs the actual line one day late, just like the paper's charts. The paper never reports this baseline, so we can't yet tell how much of the 0.99% is real skill."],
+ ['Reading critically','critique',null,"Most of the other points are small: two different LSTM scores, test-window dates that don't line up, index points labelled as euros, and slightly different features for different models. None sinks the paper, and asking about them politely shows you read it closely."],
+ ['For the meeting','next',null,"Three directions build on this paper. Add the naive baseline and a formal test. Retrain through the structural breaks. Or run the same pipeline on an Indian market with SHAP explanations, which suits QRD. Any of them could give early results before the 10 January poster abstract deadline."]
+];
+let ti=0;
+function tshow(){const [t,id,fn,x]=TALK[ti];$('tT').textContent=t;$('tN').textContent=(ti+1)+' / '+TALK.length;$('tX').textContent=x;$('tP').style.width=((ti+1)/TALK.length*100)+'%';$('tPrev').disabled=ti===0;$('tNext').textContent=ti===TALK.length-1?'Finish':'Next';go(id);if(fn)fn()}
+function tstart(){ti=0;$('talk').classList.add('on');document.body.classList.add('talking');tshow();$('tNext').focus()}
+function tend(){$('talk').classList.remove('on');document.body.classList.remove('talking');pstop()}
+$('talkGo').onclick=tstart;
+$('tNext').onclick=()=>{if(ti<TALK.length-1){ti++;tshow()}else tend()};
+$('tPrev').onclick=()=>{if(ti>0){ti--;tshow()}};
+$('tEnd').onclick=tend;
+document.addEventListener('keydown',e=>{if(!$('talk').classList.contains('on'))return;if(e.key==='ArrowRight'){e.preventDefault();$('tNext').click()}if(e.key==='ArrowLeft'){e.preventDefault();$('tPrev').click()}if(e.key==='Escape')tend()});
+}
+</script>
+</body>
+</html>
